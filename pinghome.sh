@@ -183,8 +183,8 @@ collect_status() {
         id_by_html[${H_HTML[$id]}]=$id
     done
 
-    [[ -r "$LOG_FILE" ]] || return 0
-    mapfile -t lines < <(grep -E '✅|❌' "$LOG_FILE" | tail -n 500 | tac | html_escape)
+    # Плюс предыдущий файл после ротации (logrotate с delaycompress оставляет его несжатым), чтобы история не обнулялась.
+    mapfile -t lines < <(cat "$LOG_FILE.1" "$LOG_FILE" 2>/dev/null | grep -E '✅|❌' | tail -n 500 | tac | html_escape)
     ((${#lines[@]} > 0)) || return 0
     mapfile -t epochs < <(printf '%s\n' "${lines[@]}" | cut -c1-19 | date -f - '+%s')
     mapfile -t times < <(printf '@%s\n' "${epochs[@]}" | TZ="$STATUS_TZ" date -f - '+%d.%m %H:%M')
