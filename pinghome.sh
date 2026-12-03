@@ -9,6 +9,7 @@ PINGHOME_CONFIG="${PINGHOME_CONFIG:-/etc/pinghome.env}"
 PINGHOME_DIR="${PINGHOME_DIR:-/etc/pinghome.d}"
 STATE_DIR="${STATE_DIR:-/var/lib/pinghome}"
 LOG_FILE="${LOG_FILE:-/var/log/pinghome.log}"
+TRACE_LOG="${TRACE_LOG:-/var/log/pinghome-trace.log}"
 
 check_once() {
     if [[ -n "$URL" ]]; then
@@ -51,6 +52,28 @@ check() {
 
 log() {
     echo "$(date '+%F %T') $1" >>"$LOG_FILE"
+}
+
+# Путь от VPS до дома (mtr) в отдельный лог — чтобы разбирать сбои проверки; на саму проверку не влияет.
+trace_path() {
+    command -v mtr >/dev/null || return 0
+    local u host port out
+    local -a targets=()
+    [[ -n "$HOST" ]] && targets+=("$HOST ${PORT:-}")
+    for u in "$URL" "${URL2:-}"; do
+        [[ -n "$u" ]] || continue
+        port=80; [[ "$u" == https://* ]] && port=443
+        u=${u#*://}; host=${u%%/*}
+        [[ "$host" == *:* ]] && port=${host##*:} host=${host%:*}
+        targets+=("$host $port")
+    done
+    out="===== $(date '+%F %T') $NAME: неудачных проверок подряд $fails"$'\n'
+    for u in "${targets[@]}"; do
+        read -r host port <<<"$u"
+        out+="--- $host${port:+ (TCP $port)}"$'\n'
+        out+=$(timeout 60 mtr -n -r -w -c 5 -i 0.5 --gracetime 2 ${port:+-T -P "$port"} "$host" 2>&1)$'\n'
+    done
+    { flock 9; printf '%s\n' "$out" >&9; } 9>>"$TRACE_LOG"
 }
 
 notify() {
@@ -118,6 +141,7 @@ check_house() {
     fi
 
     echo "$status $fails $since $NAME" >"$state_file"
+    [[ -z "$TPLINK_DEVICE_ID" ]] && ((rc != 0 && fails <= FAIL_THRESHOLD)) && trace_path
     [[ "$status" != "DOWN" ]]
 }
 

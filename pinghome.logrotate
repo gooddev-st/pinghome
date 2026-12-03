@@ -1,5 +1,5 @@
 # Скопировать в /etc/logrotate.d/pinghome
-/var/log/pinghome.log {
+/var/log/pinghome.log /var/log/pinghome-trace.log {
     monthly
     rotate 12
     compress
