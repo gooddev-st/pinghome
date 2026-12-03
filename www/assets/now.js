@@ -6,6 +6,9 @@
   var grid = document.getElementById('grid');
   var last = '', data = null, serverSkew = 0, failed = false;
   var baseTitle = document.body.dataset.title || document.title;
+  var tz = document.body.dataset.tz || 'Europe/Moscow';
+  var dayFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: tz, day: '2-digit', month: '2-digit' });
+  var timeFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
 
   function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) {
@@ -20,22 +23,41 @@
     return Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин назад';
   }
 
+  function dur(ms) {
+    var m = Math.max(0, Math.floor(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
+    m = m % 60;
+    if (d) return d + ' д ' + h + ' ч';
+    if (h) return h + ' ч ' + m + ' мин';
+    return m + ' мин';
+  }
+
+  function since(h, now) {
+    if (h.status === 'INVALID') return 'Ошибка в настройках';
+    if (h.status !== 'UP' && h.status !== 'DOWN') return 'Нет данных';
+    var t = h.since * 1000;
+    var at = (dayFmt.format(t) === dayFmt.format(now) ? '' : dayFmt.format(t) + ' ') + timeFmt.format(t);
+    return 'с ' + at + ' · ' + dur(now - t);
+  }
+
   function icon(color) {
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="' + color + '"/></svg>';
     document.getElementById('icon').href = 'data:image/svg+xml,' + encodeURIComponent(svg);
   }
 
   function render() {
+    var now = Date.now() + serverSkew;
     grid.innerHTML = data.houses.map(function (h) {
       var cls = h.status === 'UP' ? 'up' : h.status === 'DOWN' ? 'down' : 'unknown';
       return '<a class="tile ' + cls + '" href="history/#' + encodeURIComponent(h.id) + '"><div class="name">' + esc(h.name) + '</div>' +
-        '<div class="state">' + (LABELS[h.status] || '?') + '</div></a>';
+        '<div class="state">' + (LABELS[h.status] || '?') + '</div>' +
+        '<div class="since">' + since(h, now) + '</div></a>';
     }).join('');
   }
 
   // Заголовок, значок вкладки и пометка об устаревших данных; вызывается и без новых данных.
   function refreshMeta() {
     if (!data) return;
+    render();
     var age = Date.now() + serverSkew - data.updated * 1000;
     var stale = failed || age > STALE;
     var up = 0, down = 0;
@@ -60,7 +82,6 @@
       if (text !== last) {
         last = text;
         data = JSON.parse(text);
-        render();
       }
     }).catch(function () {
       failed = true;

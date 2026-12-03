@@ -177,27 +177,43 @@
     });
   }
 
+  var housesBox = document.getElementById('houses');
+  var one = document.getElementById('one');
+  var oneSince = document.getElementById('one-since');
+
   function apply() {
-    var house = decodeURIComponent(location.hash.slice(1)), name = '';
-    cards.forEach(function (c) {
-      var on = c.dataset.house === house;
-      c.classList.toggle('sel', on);
-      if (on) name = c.dataset.name;
-    });
-    if (!name) house = '';
-    cards.forEach(function (c) { c.hidden = !!house && c.dataset.house !== house; });
-    document.getElementById('ev-title').textContent = house ? 'История: ' + name : 'История по дням';
-    document.getElementById('ev-all').hidden = !house;
+    var house = decodeURIComponent(location.hash.slice(1)), sel = null;
+    cards.forEach(function (c) { if (c.dataset.house === house) sel = c; });
+    if (!sel) house = '';
+    housesBox.hidden = !!house;
+    one.hidden = !house;
+    document.getElementById('ev-title').hidden = !!house;
+    if (sel) {
+      document.getElementById('one-name').textContent = sel.dataset.name;
+      oneSince.textContent = sel.querySelector('.since').textContent;
+      oneSince.className = sel.classList.contains('down') ? 'down' : '';
+    }
     renderDays(house);
+  }
+
+  // «Обновлено N мин назад», как на краткой странице; старые данные подсвечиваются.
+  var updated = document.getElementById('updated');
+  function refreshUpdated() {
+    var m = Math.max(0, Math.round((Date.now() - now) / 60000));
+    updated.textContent = 'Обновлено ' + (m < 1 ? 'только что' : m < 60 ? m + ' мин назад'
+      : Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин назад');
+    body.classList.toggle('stale', m >= 3);
   }
 
   cards.forEach(function (c) {
     c.addEventListener('click', function () {
-      location.hash = c.classList.contains('sel') ? '' : c.dataset.house;
+      location.hash = c.dataset.house;
     });
   });
   list.hidden = true;
   window.addEventListener('hashchange', apply);
   apply();
+  refreshUpdated();
+  setInterval(refreshUpdated, 15000);
   setTimeout(function () { location.reload(); }, 60000);
 })();

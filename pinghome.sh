@@ -209,7 +209,7 @@ render_view() {
         return
     fi
 
-    local dir="$STATUS_ROOT${TOKEN:+/$TOKEN}" ids=() missing="" id i v private="" title cls label state since
+    local dir="$STATUS_ROOT${TOKEN:+/$TOKEN}" ids=() missing="" id i v private="" title cls label state since word
     local items="" tiles="" events="" json="" in_view
     if [[ "$HOUSES" == "*" ]]; then
         ids=(${ALL_IDS[@]+"${ALL_IDS[@]}"})
@@ -234,11 +234,12 @@ render_view() {
         esac
         since=$(fmt_time "${H_SINCE[$id]}")
         [[ ${since% *} == "$(TZ="$STATUS_TZ" date -d "@$NOW" '+%d.%m')" ]] && since=${since#* }
-        since="${state,,} с $since · $(fmt_dur $((NOW - ${H_SINCE[$id]})))"
-        [[ $cls == unknown ]] && since=$label
+        since="с $since · $(fmt_dur $((NOW - ${H_SINCE[$id]})))"
+        word="${state,,} "
+        [[ $cls == unknown ]] && since=$label word=""
         items+="<li class=\"$cls\" data-house=\"$id\" data-name=\"${H_HTML[$id]}\" title=\"$label\"><span class=\"dot\"></span>"
-        items+="<span class=\"name\">${H_HTML[$id]}</span><span class=\"since\">$since</span></li>"$'\n'
-        tiles+="<a class=\"tile $cls\" href=\"history/#$id\"><div class=\"name\">${H_HTML[$id]}</div><div class=\"state\">$state</div></a>"$'\n'
+        items+="<span class=\"name\">${H_HTML[$id]}</span><span class=\"since\">$word$since</span></li>"$'\n'
+        tiles+="<a class=\"tile $cls\" href=\"history/#$id\"><div class=\"name\">${H_HTML[$id]}</div><div class=\"state\">$state</div><div class=\"since\">$since</div></a>"$'\n'
         json+="${json:+,}{\"id\":\"$id\",\"name\":\"$(printf '%s' "${H_NAME[$id]}" | json_escape)\",\"status\":\"${H_STATUS[$id]}\",\"since\":${H_SINCE[$id]}}"
     done
     for i in "${!EV_HOUSE[@]}"; do
@@ -272,12 +273,12 @@ $private
 <meta name="theme-color" content="#0f172a">
 <link rel="stylesheet" href="/assets/now.css?v=$v">
 </head>
-<body data-title="$title">
+<body data-title="$title" data-tz="$STATUS_TZ">
 <main>
+<nav class="top"><a href="history/">История ›</a><span id="updated">Обновлено $(fmt_time "$NOW")</span></nav>
 <div class="warn" id="warn"></div>
 <div class="grid" id="grid">
 $tiles</div>
-<footer><span id="updated">Обновлено $(fmt_time "$NOW") (МСК)</span><a href="history/">История</a></footer>
 </main>
 <script src="/assets/now.js?v=$v"></script>
 </body>
@@ -296,11 +297,11 @@ $private
 </head>
 <body data-tz="$STATUS_TZ" data-now="$NOW">
 <main>
-<h1>$title</h1>
-<div class="updated">Обновлено $(fmt_time "$NOW") МСК · <a href="../">Кратко</a></div>
-<ul class="houses">
+<nav class="top"><a href="../">‹ Сейчас</a><span id="updated" title="$(fmt_time "$NOW") МСК">Обновлено $(fmt_time "$NOW")</span></nav>
+<div id="one" hidden><div class="one-head"><h1 id="one-name"></h1><a href="#" id="ev-all">Все дома</a></div><div id="one-since"></div></div>
+<ul class="houses" id="houses">
 $items</ul>
-<h2><span id="ev-title">Последние события</span><a href="#" id="ev-all" hidden>все дома</a></h2>
+<h2 id="ev-title">История по дням</h2>
 <ul class="events" id="events">
 $events</ul>
 <div id="days"></div>

@@ -1,18 +1,20 @@
-:root{--bg:#f6f7f9;--text:#1d2330;--muted:#6b7280;--up:#16a34a;--up-bg:#dcfce7;--down:#dc2626;--down-bg:#fee2e2;--unknown:#6b7280;--unknown-bg:#e5e7eb;--warn-bg:#fef3c7;--warn:#92400e}
-@media (prefers-color-scheme:dark){:root{--bg:#0f172a;--text:#e2e8f0;--muted:#94a3b8;--up:#4ade80;--up-bg:#14532d;--down:#f87171;--down-bg:#7f1d1d;--unknown:#cbd5e1;--unknown-bg:#334155;--warn-bg:#422006;--warn:#fcd34d}}
+:root{--bg:#f6f7f9;--text:#1d2330;--muted:#6b7280;--up:#16a34a;--up-bg:#dcfce7;--down:#dc2626;--down-bg:#fee2e2;--unknown:#6b7280;--unknown-bg:#e5e7eb;--warn-bg:#fef3c7;--warn:#92400e;--link:#2563eb}
+@media (prefers-color-scheme:dark){:root{--bg:#0f172a;--text:#e2e8f0;--muted:#94a3b8;--up:#4ade80;--up-bg:#14532d;--down:#f87171;--down-bg:#7f1d1d;--unknown:#cbd5e1;--unknown-bg:#334155;--warn-bg:#422006;--warn:#fcd34d;--link:#60a5fa}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:900px;margin:0 auto;padding:16px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
-.tile{display:block;text-decoration:none;border-radius:16px;padding:22px 16px;text-align:center;background:var(--unknown-bg);color:var(--unknown);transition:background .3s,color .3s,filter .15s}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.tile{display:block;text-decoration:none;border-radius:16px;padding:22px 12px;text-align:center;background:var(--unknown-bg);color:var(--unknown);transition:background .3s,color .3s,filter .15s}
 .tile:hover{filter:brightness(1.08)}
 .tile:active{filter:brightness(.92)}
 .tile.up{background:var(--up-bg);color:var(--up)}
 .tile.down{background:var(--down-bg);color:var(--down)}
 .tile .name{color:var(--text);font-size:18px;font-weight:600;margin-bottom:10px}
 .tile .state{font-size:30px;font-weight:800;letter-spacing:1px}
+.tile .since{margin-top:8px;color:var(--muted);font-size:13px}
 .stale .tile{opacity:.5}
 .warn{display:none;background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:14px}
 .stale .warn{display:block}
-footer{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:13px;margin-top:14px}
-footer a{color:inherit}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px;font-size:14px;color:var(--muted)}
+.top a{color:var(--link);font-weight:600;text-decoration:none}
+.stale #updated{color:var(--warn)}
