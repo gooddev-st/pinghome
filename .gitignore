@@ -1,0 +1,12 @@
+# Секреты и реальные конфиги домов — только локально и на VPS
+pinghome.env
+pinghome.d/*
+!pinghome.d/example.env.example
+
+# Данные конкретных домов
+check-senyavina.sh
+openwrt-migration/
+
+.gigacode/
+__pycache__/
+.DS_Store

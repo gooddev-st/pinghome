@@ -1,0 +1,11 @@
+# Скопировать в /etc/logrotate.d/pinghome
+/var/log/pinghome.log {
+    monthly
+    rotate 12
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0644 root root
+    su root syslog
+}

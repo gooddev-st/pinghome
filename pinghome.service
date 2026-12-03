@@ -1,0 +1,9 @@
+[Unit]
+Description=Check home router reachability
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/pinghome.sh
+SuccessExitStatus=1
+LogLevelMax=notice
