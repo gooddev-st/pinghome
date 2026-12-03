@@ -144,68 +144,156 @@ fmt_dur() {
     fi
 }
 
-# Пишет HTML-страницу со статусами всех домов (из файлов состояния) и событиями из лога, а рядом status.json.
-# Порядок домов — STATUS_ORDER, остальные по алфавиту. Оформление и поведение — status.css и status.js рядом со страницей.
-render_status() {
-    local out="$1" dir="${1%/*}" now f id status fails since name cls label i msg house kind v items="" events="" json=""
-    local ids=() seen=" " lines=() epochs=() times=()
-    local -A id_by_name=()
-    now=$(date +%s)
-    v=$(stat -c %Y "$dir/status.js" "$dir/status.css" 2>/dev/null | sort -n | tail -n 1)
+# Пишет сообщение в лог, только если оно изменилось с прошлого раза; пустое сообщение сбрасывает ключ.
+log_once() {
+    local f="$STATE_DIR/$1.msg"
+    if [[ -z "$2" ]]; then
+        rm -f "$f"
+        return
+    fi
+    [[ "$(cat "$f" 2>/dev/null)" == "$2" ]] && return
+    log "$2"
+    printf '%s' "$2" >"$f"
+}
 
+write_file() {
+    cat >"$1.tmp" && mv "$1.tmp" "$1"
+}
+
+# Дома (порядок — STATUS_ORDER, остальные по алфавиту) и события лога; собираются один раз для всех наборов.
+ALL_IDS=(); EV_HOUSE=(); EV_TS=(); EV_TIME=(); EV_KIND=(); EV_MSG=()
+declare -A H_STATUS=() H_SINCE=() H_NAME=() H_HTML=()
+
+collect_status() {
+    local f id status fails since name i msg seen=" " lines=() epochs=() times=()
+    local -A id_by_html=()
     for id in $STATUS_ORDER; do
-        [[ -e "$PINGHOME_DIR/$id.env" && "$seen" != *" $id "* ]] && ids+=("$id") && seen+="$id "
+        [[ -e "$PINGHOME_DIR/$id.env" && "$seen" != *" $id "* ]] && ALL_IDS+=("$id") && seen+="$id "
     done
     for f in "$PINGHOME_DIR"/*.env; do
         [[ -e "$f" ]] || continue
         id=$(basename "$f" .env)
-        [[ "$seen" == *" $id "* ]] || ids+=("$id")
+        [[ "$seen" == *" $id "* ]] || ALL_IDS+=("$id")
     done
-
-    for id in ${ids[@]+"${ids[@]}"}; do
-        status="UNKNOWN"; since=$now; name=""
+    for id in ${ALL_IDS[@]+"${ALL_IDS[@]}"}; do
+        status="UNKNOWN"; since=$NOW; name=""
         [[ -r "$STATE_DIR/$id.state" ]] && read -r status fails since name <"$STATE_DIR/$id.state"
-        json+="${json:+,}{\"id\":\"$id\",\"name\":\"$(printf '%s' "${name:-$id}" | json_escape)\",\"status\":\"$status\",\"since\":$since}"
-        name=$(printf '%s' "${name:-$id}" | html_escape)
-        id_by_name[$name]=$id
-        case "$status" in
-            UP) cls=up; label="Есть свет и интернет" ;;
-            DOWN) cls=down; label="Нет света или интернета" ;;
-            INVALID) cls=unknown; label="Ошибка в настройках" ;;
-            *) cls=unknown; label="Нет данных" ;;
-        esac
-        items+="<li class=\"$cls\" data-house=\"$id\" data-name=\"$name\" data-since=\"$since\"><span class=\"dot\"></span><div><div class=\"name\">$name</div>"
-        items+="<div class=\"label\">$label</div><div class=\"since\">с $(fmt_time "$since") · $(fmt_dur $((now - since)))</div></div></li>"$'\n'
+        H_STATUS[$id]=$status; H_SINCE[$id]=$since; H_NAME[$id]=${name:-$id}
+        H_HTML[$id]=$(printf '%s' "${name:-$id}" | html_escape)
+        id_by_html[${H_HTML[$id]}]=$id
     done
 
-    if [[ -r "$LOG_FILE" ]]; then
-        mapfile -t lines < <(grep -E '✅|❌' "$LOG_FILE" | tail -n 500 | tac | html_escape)
-        if ((${#lines[@]} > 0)); then
-            mapfile -t epochs < <(printf '%s\n' "${lines[@]}" | cut -c1-19 | date -f - '+%s')
-            mapfile -t times < <(printf '@%s\n' "${epochs[@]}" | TZ="$STATUS_TZ" date -f - '+%d.%m %H:%M')
-        fi
-        for i in "${!lines[@]}"; do
-            msg="${lines[i]:20}"
-            name="${msg#* }"; name="${name% - *}"
-            house="${id_by_name[$name]:-}"
-            kind=up; [[ "$msg" == *❌* ]] && kind=down
-            events+="<li class=\"$kind\" data-house=\"$house\" data-ts=\"${epochs[i]:-}\"><time>${times[i]:-}</time> $msg</li>"$'\n'
-        done
+    [[ -r "$LOG_FILE" ]] || return 0
+    mapfile -t lines < <(grep -E '✅|❌' "$LOG_FILE" | tail -n 500 | tac | html_escape)
+    ((${#lines[@]} > 0)) || return 0
+    mapfile -t epochs < <(printf '%s\n' "${lines[@]}" | cut -c1-19 | date -f - '+%s')
+    mapfile -t times < <(printf '@%s\n' "${epochs[@]}" | TZ="$STATUS_TZ" date -f - '+%d.%m %H:%M')
+    for i in "${!lines[@]}"; do
+        msg="${lines[i]:20}"
+        name="${msg#* }"; name="${name% - *}"
+        id="${id_by_html[$name]:-}"
+        [[ -n "$id" ]] || continue
+        EV_HOUSE+=("$id"); EV_TS+=("${epochs[i]:-}"); EV_TIME+=("${times[i]:-}"); EV_MSG+=("$msg")
+        if [[ "$msg" == *❌* ]]; then EV_KIND+=(down); else EV_KIND+=(up); fi
+    done
+}
+
+# Набор страниц по файлу $STATUS_VIEWS_DIR/<имя>.env: TOKEN (пусто — корень сайта), HOUSES ("*" — все дома), TITLE.
+# В каталоге набора: index.html (короткая страница), manifest.json, status.json, history/index.html.
+render_view() {
+    local view TOKEN="" HOUSES="*" TITLE="Свет и интернет"
+    view=$(basename "$1" .env)
+    source "$1"
+    if [[ ! "$TOKEN" =~ ^[A-Za-z0-9_-]*$ ]]; then
+        log_once "view-$view" "⚠️ набор $view: в TOKEN допустимы только латиница, цифры, _ и -"
+        return
     fi
 
-    cat >"$out.tmp" <<EOF
+    local dir="$STATUS_ROOT${TOKEN:+/$TOKEN}" ids=() missing="" id i v private="" title cls label state
+    local items="" tiles="" events="" json="" in_view
+    if [[ "$HOUSES" == "*" ]]; then
+        ids=(${ALL_IDS[@]+"${ALL_IDS[@]}"})
+    else
+        for id in $HOUSES; do
+            if [[ -n "${H_STATUS[$id]+x}" ]]; then ids+=("$id"); else missing+=" $id"; fi
+        done
+    fi
+    log_once "view-$view" "${missing:+⚠️ набор $view: нет таких домов:$missing}"
+    in_view=" ${ids[*]} "
+
+    v=$(stat -c %Y "$STATUS_ROOT"/assets/* 2>/dev/null | sort -n | tail -n 1)
+    [[ -n "$TOKEN" ]] && private='<meta name="robots" content="noindex, nofollow">'
+    title=$(printf '%s' "$TITLE" | html_escape)
+
+    for id in ${ids[@]+"${ids[@]}"}; do
+        case "${H_STATUS[$id]}" in
+            UP) cls=up; label="Есть свет и интернет"; state="ЕСТЬ" ;;
+            DOWN) cls=down; label="Нет света или интернета"; state="НЕТ" ;;
+            INVALID) cls=unknown; label="Ошибка в настройках"; state="?" ;;
+            *) cls=unknown; label="Нет данных"; state="?" ;;
+        esac
+        items+="<li class=\"$cls\" data-house=\"$id\" data-name=\"${H_HTML[$id]}\" data-since=\"${H_SINCE[$id]}\"><span class=\"dot\"></span><div><div class=\"name\">${H_HTML[$id]}</div>"
+        items+="<div class=\"label\">$label</div><div class=\"since\">с $(fmt_time "${H_SINCE[$id]}") · $(fmt_dur $((NOW - ${H_SINCE[$id]})))</div></div></li>"$'\n'
+        tiles+="<a class=\"tile $cls\" href=\"history/#$id\"><div class=\"name\">${H_HTML[$id]}</div><div class=\"state\">$state</div></a>"$'\n'
+        json+="${json:+,}{\"id\":\"$id\",\"name\":\"$(printf '%s' "${H_NAME[$id]}" | json_escape)\",\"status\":\"${H_STATUS[$id]}\",\"since\":${H_SINCE[$id]}}"
+    done
+    for i in "${!EV_HOUSE[@]}"; do
+        [[ "$in_view" == *" ${EV_HOUSE[i]} "* ]] || continue
+        events+="<li class=\"${EV_KIND[i]}\" data-house=\"${EV_HOUSE[i]}\" data-ts=\"${EV_TS[i]}\"><time>${EV_TIME[i]}</time> ${EV_MSG[i]}</li>"$'\n'
+    done
+
+    mkdir -p "$dir/history"
+    write_file "$dir/status.json" <<EOF
+{"updated":$NOW,"houses":[$json]}
+EOF
+    write_file "$dir/manifest.json" <<EOF
+{"name":"$(printf '%s' "$TITLE" | json_escape)","short_name":"$(printf '%s' "$TITLE" | json_escape)","start_url":"./","scope":"./","display":"standalone","background_color":"#0f172a","theme_color":"#0f172a","icons":[{"src":"/assets/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},{"src":"/assets/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}
+EOF
+    write_file "$dir/index.html" <<EOF
 <!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Свет и интернет</title>
-<link rel="stylesheet" href="status.css?v=$v">
+<meta name="referrer" content="no-referrer">
+$private
+<title>$title</title>
+<link id="icon" rel="icon" href="data:,">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="$title">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#0f172a">
+<link rel="stylesheet" href="/assets/now.css?v=$v">
 </head>
-<body data-tz="$STATUS_TZ" data-now="$now">
+<body data-title="$title">
 <main>
-<h1>Свет и интернет</h1>
-<div class="updated">Обновлено $(fmt_time "$now") (МСК), страница обновляется сама раз в минуту. Нажмите на дом, чтобы увидеть его историю. <a href="now/">Кратко</a></div>
+<div class="warn" id="warn"></div>
+<div class="grid" id="grid">
+$tiles</div>
+<footer><span id="updated">Обновлено $(fmt_time "$NOW") (МСК)</span><a href="history/">История</a></footer>
+</main>
+<script src="/assets/now.js?v=$v"></script>
+</body>
+</html>
+EOF
+    write_file "$dir/history/index.html" <<EOF
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+$private
+<title>$title · история</title>
+<link rel="stylesheet" href="/assets/status.css?v=$v">
+</head>
+<body data-tz="$STATUS_TZ" data-now="$NOW">
+<main>
+<h1>$title</h1>
+<div class="updated">Обновлено $(fmt_time "$NOW") (МСК), страница обновляется сама раз в минуту. Нажмите на дом, чтобы увидеть его историю. <a href="../">Кратко</a></div>
 <ul class="houses">
 $items</ul>
 <h2><span id="ev-title">Последние события</span><a href="#" id="ev-all" hidden>все дома</a></h2>
@@ -213,16 +301,21 @@ $items</ul>
 $events</ul>
 <div id="days"></div>
 </main>
-<script src="status.js?v=$v"></script>
+<script src="/assets/status.js?v=$v"></script>
 </body>
 </html>
 EOF
-    mv "$out.tmp" "$out"
-    printf '{"updated":%s,"houses":[%s]}\n' "$now" "$json" >"$dir/status.json.tmp"
-    mv "$dir/status.json.tmp" "$dir/status.json"
 }
 
-STATUS_HTML=""; STATUS_TZ="Europe/Moscow"; STATUS_ORDER=""
+render_views() {
+    local f
+    collect_status
+    for f in "$STATUS_VIEWS_DIR"/*.env; do
+        [[ -e "$f" ]] && (render_view "$f")
+    done
+}
+
+STATUS_ROOT=""; STATUS_VIEWS_DIR="${STATUS_VIEWS_DIR:-/etc/pinghome.views.d}"; STATUS_TZ="Europe/Moscow"; STATUS_ORDER=""
 [[ -r "$PINGHOME_CONFIG" ]] && source "$PINGHOME_CONFIG"
 mkdir -p "$STATE_DIR"
 
@@ -255,5 +348,6 @@ rc=${rc_missing:-0}
 for pid in ${pids[@]+"${pids[@]}"}; do
     wait "$pid" || rc=1
 done
-[[ -n "$STATUS_HTML" ]] && render_status "$STATUS_HTML"
+NOW=$(date +%s)
+[[ -n "$STATUS_ROOT" ]] && render_views
 exit "$rc"

@@ -107,6 +107,7 @@
       return byKey[key];
     }
 
+    day(now);
     events.forEach(function (e) {
       if (house && e.house !== house) return;
       if (!house && !byKey[keyFmt.format(e.ts)] && days.length >= DAYS_ALL) return;
@@ -153,7 +154,11 @@
           : off ? (downs ? downs + ' ' + plural(downs, 'отключение', 'отключения', 'отключений') + ' · ' : 'без света ') + dur(off)
           : 'без отключений';
       } else {
+        var dayEnd = dayStart(d.start + 36 * 3600000);
+        var carried = outages.some(function (o) { return o.start < dayEnd && o.end > d.start; });
+        if (!rows) rows = '<li class="empty">Событий нет</li>';
         stat = downs ? downs + ' ' + plural(downs, 'отключение', 'отключения', 'отключений') + (ongoing ? ', одно продолжается' : '')
+          : carried ? (dayEnd > now ? 'отключение продолжается' : 'продолжалось отключение')
           : 'без отключений';
       }
 

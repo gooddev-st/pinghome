@@ -2,6 +2,8 @@
 pinghome.env
 pinghome.d/*
 !pinghome.d/example.env.example
+pinghome.views.d/*
+!pinghome.views.d/example.env.example
 
 # Данные конкретных домов
 check-senyavina.sh
