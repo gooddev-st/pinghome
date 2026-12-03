@@ -209,7 +209,7 @@ render_view() {
         return
     fi
 
-    local dir="$STATUS_ROOT${TOKEN:+/$TOKEN}" ids=() missing="" id i v private="" title cls label state
+    local dir="$STATUS_ROOT${TOKEN:+/$TOKEN}" ids=() missing="" id i v private="" title cls label state since
     local items="" tiles="" events="" json="" in_view
     if [[ "$HOUSES" == "*" ]]; then
         ids=(${ALL_IDS[@]+"${ALL_IDS[@]}"})
@@ -232,8 +232,12 @@ render_view() {
             INVALID) cls=unknown; label="Ошибка в настройках"; state="?" ;;
             *) cls=unknown; label="Нет данных"; state="?" ;;
         esac
-        items+="<li class=\"$cls\" data-house=\"$id\" data-name=\"${H_HTML[$id]}\" data-since=\"${H_SINCE[$id]}\"><span class=\"dot\"></span><div><div class=\"name\">${H_HTML[$id]}</div>"
-        items+="<div class=\"label\">$label</div><div class=\"since\">с $(fmt_time "${H_SINCE[$id]}") · $(fmt_dur $((NOW - ${H_SINCE[$id]})))</div></div></li>"$'\n'
+        since=$(fmt_time "${H_SINCE[$id]}")
+        [[ ${since% *} == "$(TZ="$STATUS_TZ" date -d "@$NOW" '+%d.%m')" ]] && since=${since#* }
+        since="${state,,} с $since · $(fmt_dur $((NOW - ${H_SINCE[$id]})))"
+        [[ $cls == unknown ]] && since=$label
+        items+="<li class=\"$cls\" data-house=\"$id\" data-name=\"${H_HTML[$id]}\" title=\"$label\"><span class=\"dot\"></span>"
+        items+="<span class=\"name\">${H_HTML[$id]}</span><span class=\"since\">$since</span></li>"$'\n'
         tiles+="<a class=\"tile $cls\" href=\"history/#$id\"><div class=\"name\">${H_HTML[$id]}</div><div class=\"state\">$state</div></a>"$'\n'
         json+="${json:+,}{\"id\":\"$id\",\"name\":\"$(printf '%s' "${H_NAME[$id]}" | json_escape)\",\"status\":\"${H_STATUS[$id]}\",\"since\":${H_SINCE[$id]}}"
     done
@@ -293,7 +297,7 @@ $private
 <body data-tz="$STATUS_TZ" data-now="$NOW">
 <main>
 <h1>$title</h1>
-<div class="updated">Обновлено $(fmt_time "$NOW") (МСК), страница обновляется сама раз в минуту. Нажмите на дом, чтобы увидеть его историю. <a href="../">Кратко</a></div>
+<div class="updated">Обновлено $(fmt_time "$NOW") МСК · <a href="../">Кратко</a></div>
 <ul class="houses">
 $items</ul>
 <h2><span id="ev-title">Последние события</span><a href="#" id="ev-all" hidden>все дома</a></h2>

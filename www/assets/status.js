@@ -185,6 +185,7 @@
       if (on) name = c.dataset.name;
     });
     if (!name) house = '';
+    cards.forEach(function (c) { c.hidden = !!house && c.dataset.house !== house; });
     document.getElementById('ev-title').textContent = house ? 'История: ' + name : 'История по дням';
     document.getElementById('ev-all').hidden = !house;
     renderDays(house);
