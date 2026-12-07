@@ -1,4 +1,4 @@
-// Страница статусов pinghome: фильтр истории по дому (#<id>) и группировка событий по дням.
+// Страница истории pinghome: все дома — события по дням, один дом (#<id>) — отключения с полосками суток.
 (function () {
   var body = document.body;
   var tz = body.dataset.tz || 'Europe/Moscow';
@@ -16,30 +16,42 @@
     return {
       house: li.dataset.house,
       ts: +li.dataset.ts * 1000,
-      down: li.classList.contains('down'),
-      msg: li.innerHTML.replace(/^<time>[^<]*<\/time>\s*/, '')
+      down: li.classList.contains('down')
     };
   }).filter(function (e) { return e.ts > 0; });
 
-  // Отключение — от ❌ до следующего ✅ того же дома; без ✅ — продолжается, если дом сейчас DOWN.
-  var open = {};
+  var names = {};
+  cards.forEach(function (c) { names[c.dataset.house] = c.dataset.name; });
+
+  // Отключение — от ❌ до следующего ✅ того же дома. Без ✅ — продолжается, если дом сейчас DOWN, иначе конец неизвестен.
+  // ✅ без ❌ — начало мониторинга дома (или ❌ ушёл за пределы истории), не показываем.
+  var outages = [], open = {};
   for (var i = events.length - 1; i >= 0; i--) {
     var e = events[i];
     if (!e.house) continue;
     if (e.down) {
-      open[e.house] = e;
+      open[e.house] = e.outage = { house: e.house, start: e.ts, end: null };
+      outages.push(open[e.house]);
     } else if (open[e.house]) {
       open[e.house].end = e.ts;
       delete open[e.house];
     }
   }
   Object.keys(open).forEach(function (h) { if (downNow[h]) open[h].ongoing = true; });
+  outages.forEach(function (o) { if (o.ongoing) o.end = now; });
 
   var keyFmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
-  var dayFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: tz, day: 'numeric', month: 'long', weekday: 'short' });
-  var timeFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+  var dateFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: tz, day: 'numeric', month: 'short' });
+  var wdayFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: tz, weekday: 'short' });
+  var timeFmt = new Intl.DateTimeFormat('ru-RU', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
   var today = keyFmt.format(now);
   var yesterday = keyFmt.format(now - 86400000);
+
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
 
   function dur(ms) {
     var m = Math.max(0, Math.round(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
@@ -49,19 +61,16 @@
     return m + ' мин';
   }
 
-  function plural(n, one, few, many) {
-    var t = n % 100, u = n % 10;
-    if (t > 10 && t < 20) return many;
-    if (u === 1) return one;
-    if (u > 1 && u < 5) return few;
-    return many;
+  function shortDate(ts) {
+    return dateFmt.format(ts).replace('.', '');
   }
 
   function dayTitle(key, ts) {
-    var label = dayFmt.format(ts);
+    var label = shortDate(ts);
     if (key === today) return 'Сегодня, ' + label;
     if (key === yesterday) return 'Вчера, ' + label;
-    return label;
+    var w = wdayFmt.format(ts);
+    return w.charAt(0).toUpperCase() + w.slice(1) + ', ' + label;
   }
 
   function loadOpen() {
@@ -71,10 +80,6 @@
   function saveOpen(state) {
     try { sessionStorage.setItem(STORE, JSON.stringify(state)); } catch (err) { /* без сохранения */ }
   }
-
-  // Отключения с известным концом (или продолжающиеся) — для подсчёта времени по суткам.
-  var outages = events.filter(function (e) { return e.down && e.house && (e.end || e.ongoing); })
-    .map(function (e) { return { house: e.house, start: e.ts, end: e.end || now }; });
 
   var partsFmt = new Intl.DateTimeFormat('en-US', {
     timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -89,19 +94,88 @@
     return Date.UTC(p.year, p.month - 1, p.day) - offset;
   }
 
-  function overlap(house, from, to) {
-    return outages.reduce(function (sum, o) {
-      if (o.house !== house) return sum;
-      return sum + Math.max(0, Math.min(o.end, to) - Math.max(o.start, from));
-    }, 0);
+  function nextDay(ds) {
+    return dayStart(ds + 36 * 3600000);
   }
 
-  function renderDays(house) {
+  // Время отключения относительно суток [ds, de); дата — только у границы в чужих сутках.
+  // html — с серой датой, иначе простой текст (для подсказки на полоске).
+  function span(o, ds, de, html) {
+    var da = o.start < ds ? shortDate(o.start) : '';
+    var db = o.end !== null && !o.ongoing && o.end >= de ? shortDate(o.end) : '';
+    var a = timeFmt.format(o.start), b = o.ongoing ? '' : o.end === null ? '?' : timeFmt.format(o.end);
+    if (!html) return (da ? da + ' ' : '') + a + '–' + b + (db ? ' ' + db : '');
+    return (da ? '<span class="dt">' + da + '</span> ' : '') + a + '–' + b + (db ? ' <span class="dt">' + db + '</span>' : '');
+  }
+
+  function stat(text, bad) {
+    return '<span class="stat' + (bad ? ' bad' : '') + '">' + text + '</span>';
+  }
+
+  // История одного дома: дни всегда развёрнуты, у каждого полоска суток и отключения.
+  function renderHouse(house) {
     var days = [], byKey = {};
     function day(ts) {
       var key = keyFmt.format(ts);
       if (!byKey[key]) {
-        byKey[key] = { key: key, start: dayStart(ts), items: [] };
+        var ds = dayStart(ts);
+        byKey[key] = { key: key, start: ds, end: nextDay(ds), items: [] };
+        days.push(byKey[key]);
+      }
+      return byKey[key];
+    }
+
+    day(now);
+    outages.forEach(function (o) {
+      if (o.house !== house) return;
+      var last = o.end === null ? o.start : o.end;
+      for (var t = dayStart(o.start); t <= last; t = nextDay(t)) {
+        if (t === last && o.end !== null && t !== o.start) break;
+        day(t + 3600000).items.push(o);
+      }
+    });
+    days.sort(function (a, b) { return b.start - a.start; });
+
+    daysBox.innerHTML = '';
+    days.forEach(function (d) {
+      var end = Math.min(d.end, now), downs = 0, off = 0, len = d.end - d.start;
+      var strip = '<div class="strip">';
+      d.items.sort(function (a, b) { return b.start - a.start; });
+      var rows = d.items.map(function (o) {
+        if (o.start >= d.start) downs++;
+        var from = Math.max(o.start, d.start), to = Math.min(o.end === null ? from : o.end, end);
+        if (to > from) {
+          off += to - from;
+          strip += '<i style="left:' + ((from - d.start) / len * 100).toFixed(2) + '%;width:' + ((to - from) / len * 100).toFixed(2) +
+            '%" title="' + span(o, d.start, d.end) + (o.end === null ? '' : ' · ' + (o.ongoing ? 'продолжается' : dur(o.end - o.start))) + '"></i>';
+        }
+        var right = o.ongoing ? '<span class="dur now">продолжается</span>'
+          : o.end === null ? '<span class="dur">?</span>' : '<span class="dur">' + dur(o.end - o.start) + '</span>';
+        return '<li><span class="when">' + span(o, d.start, d.end, true) + '</span>' + right + '</li>';
+      }).join('');
+      if (d.end > now) strip += '<b style="left:' + ((now - d.start) / len * 100).toFixed(2) + '%"></b>';
+      strip += '</div><div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>';
+
+      var whole = off > 0 && off >= end - d.start - 60000;
+      var text = whole ? 'без света весь день' + (end === now ? ' (пока)' : '')
+        : off ? (downs ? downs + ' откл. · ' : 'без света ') + dur(off)
+        : 'без отключений';
+      var box = document.createElement('div');
+      box.className = 'day flat';
+      box.innerHTML = '<div class="head"><span class="title">' + dayTitle(d.key, d.start + 3600000) + '</span>' +
+        stat(text, off > 0) + '</div>' + strip + (rows ? '<ul>' + rows + '</ul>' : '');
+      daysBox.appendChild(box);
+    });
+  }
+
+  // Все дома: события по порядку, сгруппированные по дням.
+  function renderFeed() {
+    var days = [], byKey = {};
+    function day(ts) {
+      var key = keyFmt.format(ts);
+      if (!byKey[key]) {
+        var ds = dayStart(ts);
+        byKey[key] = { key: key, start: ds, end: nextDay(ds), items: [] };
         days.push(byKey[key]);
       }
       return byKey[key];
@@ -109,65 +183,34 @@
 
     day(now);
     events.forEach(function (e) {
-      if (house && e.house !== house) return;
-      if (!house && !byKey[keyFmt.format(e.ts)] && days.length >= DAYS_ALL) return;
+      if (!e.house || (!byKey[keyFmt.format(e.ts)] && days.length >= DAYS_ALL)) return;
       day(e.ts).items.push(e);
     });
-    if (house) {
-      outages.forEach(function (o) {
-        if (o.house !== house) return;
-        for (var t = dayStart(o.start); t < o.end; t = dayStart(t + 36 * 3600000)) day(t + 3600000);
-      });
-    }
-    days.sort(function (a, b) { return b.start - a.start; });
 
     daysBox.innerHTML = '';
-    if (!days.length) {
-      daysBox.innerHTML = '<div class="empty">Событий нет</div>';
-      return;
-    }
-
-    var state = loadOpen(), scope = house || '*';
+    var state = loadOpen();
     days.forEach(function (d, idx) {
-      var downs = 0, ongoing = false;
+      var downs = 0;
       var rows = d.items.map(function (e) {
-        var extra = '';
-        if (e.down && e.house) {
+        var what = e.down ? 'нет' : 'есть', o = e.outage;
+        if (e.down) {
           downs++;
-          if (e.end) {
-            extra = '<span class="dur">' + dur(e.end - e.ts) + '</span>';
-          } else if (e.ongoing) {
-            ongoing = true;
-            extra = '<span class="dur now">продолжается</span>';
-          }
+          if (o && o.ongoing) what += ' · продолжается';
+          else if (o && o.end !== null) what += ' · ' + dur(o.end - o.start);
         }
-        return '<li><time>' + timeFmt.format(e.ts) + '</time><span class="msg">' + e.msg + '</span>' + extra + '</li>';
+        return '<li class="' + (e.down ? 'down' : 'up') + '"><span class="t">' + timeFmt.format(e.ts) + '</span><span class="dot"></span>' +
+          '<a class="who" href="#' + encodeURIComponent(e.house) + '">' + esc(names[e.house] || e.house) + '</a>' +
+          '<span class="what">' + what + '</span></li>';
       }).join('');
-
-      var stat;
-      if (house) {
-        var end = Math.min(dayStart(d.start + 36 * 3600000), now);
-        var off = overlap(house, d.start, end);
-        var whole = off > 0 && off >= end - d.start - 60000;
-        if (!rows) rows = '<li class="empty">' + (whole ? 'Весь день без света или интернета' : 'Событий нет') + '</li>';
-        stat = whole ? 'без света весь день' + (end === now ? ' (пока)' : '')
-          : off ? (downs ? downs + ' ' + plural(downs, 'отключение', 'отключения', 'отключений') + ' · ' : 'без света ') + dur(off)
-          : 'без отключений';
-      } else {
-        var dayEnd = dayStart(d.start + 36 * 3600000);
-        var carried = outages.some(function (o) { return o.start < dayEnd && o.end > d.start; });
-        if (!rows) rows = '<li class="empty">Событий нет</li>';
-        stat = downs ? downs + ' ' + plural(downs, 'отключение', 'отключения', 'отключений') + (ongoing ? ', одно продолжается' : '')
-          : carried ? (dayEnd > now ? 'отключение продолжается' : 'продолжалось отключение')
-          : 'без отключений';
-      }
+      var carried = !downs && outages.some(function (o) { return o.start < d.start && (o.end === null ? false : o.end > d.start); });
+      var text = downs ? downs + ' откл.' : carried ? (d.end > now ? 'идёт отключение' : 'длилось отключение') : 'без отключений';
 
       var det = document.createElement('details');
       det.className = 'day';
-      var id = scope + ':' + d.key;
+      var id = '*:' + d.key;
       det.open = id in state ? state[id] : idx === 0;
-      det.innerHTML = '<summary><span class="title">' + dayTitle(d.key, d.start + 3600000) + '</span>' +
-        '<span class="stat' + (stat !== 'без отключений' ? ' bad' : '') + '">' + stat + '</span></summary><ul>' + rows + '</ul>';
+      det.innerHTML = '<summary><span class="title">' + dayTitle(d.key, d.start + 3600000) + '</span>' + stat(text, downs || carried) +
+        '</summary><ul class="feed">' + (rows || '<li class="empty">Событий нет</li>') + '</ul>';
       det.addEventListener('toggle', function () {
         var s = loadOpen();
         s[id] = det.open;
@@ -177,23 +220,22 @@
     });
   }
 
-  var housesBox = document.getElementById('houses');
   var one = document.getElementById('one');
   var oneSince = document.getElementById('one-since');
 
   function apply() {
     var house = decodeURIComponent(location.hash.slice(1)), sel = null;
     cards.forEach(function (c) { if (c.dataset.house === house) sel = c; });
-    if (!sel) house = '';
-    housesBox.hidden = !!house;
-    one.hidden = !house;
-    document.getElementById('ev-title').hidden = !!house;
+    one.hidden = !sel;
     if (sel) {
       document.getElementById('one-name').textContent = sel.dataset.name;
       oneSince.textContent = sel.querySelector('.since').textContent;
       oneSince.className = sel.classList.contains('down') ? 'down' : '';
+      renderHouse(house);
+    } else {
+      renderFeed();
     }
-    renderDays(house);
+    window.scrollTo(0, 0);
   }
 
   // «Обновлено N мин назад», как на краткой странице; старые данные подсвечиваются.
@@ -205,12 +247,6 @@
     body.classList.toggle('stale', m >= 3);
   }
 
-  cards.forEach(function (c) {
-    c.addEventListener('click', function () {
-      location.hash = c.dataset.house;
-    });
-  });
-  list.hidden = true;
   window.addEventListener('hashchange', apply);
   apply();
   refreshUpdated();

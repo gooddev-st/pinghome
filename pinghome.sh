@@ -83,6 +83,17 @@ notify() {
             --data-urlencode "chat_id=${TG_CHAT_ID}" \
             --data-urlencode "text=$1" >/dev/null 2>&1 || true
     fi
+    if [[ -n "$VK_TOKEN" && -n "$VK_PEER_ID" ]]; then
+        local peer
+        for peer in ${VK_PEER_ID//,/ }; do
+            curl -fsS -m 10 "https://api.vk.com/method/messages.send" \
+                --data-urlencode "access_token=${VK_TOKEN}" \
+                --data-urlencode "v=5.199" \
+                --data-urlencode "peer_id=${peer}" \
+                --data-urlencode "random_id=$(( $(date +%s%N) % 2147483647 ))" \
+                --data-urlencode "message=$1" >/dev/null 2>&1 || true
+        done
+    fi
 }
 
 # Проверяет один дом; вызывается в отдельном подпроцессе, чтобы настройки домов не смешивались.
@@ -91,7 +102,7 @@ check_house() {
     HOST=""; PORT=""; URL=""; URL2=""; NAME=""
     TPLINK_DEVICE_ID=""; TPLINK_USER=""; TPLINK_PASSWORD=""; TPLINK_URL=""
     TPLINK_HELPER="${TPLINK_HELPER:-/usr/local/bin/pinghome-tplink.py}"; CHECK_ERR=""
-    TIMEOUT=3; TRIES=3; FAIL_THRESHOLD=2; TG_TOKEN=""; TG_CHAT_ID=""
+    TIMEOUT=3; TRIES=3; FAIL_THRESHOLD=2; TG_TOKEN=""; TG_CHAT_ID=""; VK_TOKEN=""; VK_PEER_ID=""
     [[ -r "$PINGHOME_CONFIG" ]] && source "$PINGHOME_CONFIG"
     source "$env_file"
     NAME="${NAME:-$id}"
@@ -323,10 +334,9 @@ $private
 <main>
 <nav class="top"><a href="../">‹ Сейчас</a><span id="updated" title="$(fmt_time "$NOW") МСК">Обновлено $(fmt_time "$NOW")</span></nav>
 <div id="one" hidden><div class="one-head"><h1 id="one-name"></h1><a href="#" id="ev-all">Все дома</a></div><div id="one-since"></div></div>
-<ul class="houses" id="houses">
+<ul class="houses" hidden>
 $items</ul>
-<h2 id="ev-title">История по дням</h2>
-<ul class="events" id="events">
+<ul id="events" hidden>
 $events</ul>
 <div id="days"></div>
 </main>

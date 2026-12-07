@@ -1,7 +1,33 @@
 # pinghome
 
 Мониторинг света и интернета в домах с VPS. Раз в минуту проверяет роутеры домов, при смене
-состояния пишет в лог и в Telegram и обновляет страницы статусов.
+состояния пишет в лог, в Telegram и ВКонтакте и обновляет страницы статусов.
+
+## Серверы
+
+| Сервер | Сайт | Уведомления |
+|---|---|---|
+| `root@185.244.43.162` (основной) | https://pinghome.good-dev.tech/ | ВКонтакте (сообщество HA-Home); Telegram с сервера недоступен и выключен |
+| `root@a.good-dev.tech` (старый, резервный) | https://a.good-dev.tech/ | выключены, чтобы не дублировать основной |
+
+Оба проверяют дома и строят страницы независимо, у каждого свой лог. Уведомления отправляет только основной.
+Отправка выключается пустым `TG_TOKEN` / `VK_TOKEN` в `/etc/pinghome.env` (строку достаточно закомментировать).
+
+## Установка на новый VPS
+
+1. Часовой пояс сервера — UTC (`timedatectl set-timezone Etc/UTC`): время в `pinghome.log` пишется
+   по часам сервера и так же читается при построении истории, со сменой пояса история сдвинется.
+2. Пакеты: `apt install caddy python3-requests python3-cryptography mtr-tiny jq curl`.
+3. Разложить файлы по таблице ниже, `systemctl daemon-reload`.
+4. Со старого сервера перенести `/etc/pinghome.env`, `/etc/pinghome.d/`, `/etc/pinghome.views.d/`,
+   `/var/lib/pinghome/` и `/var/log/pinghome*.log` (история).
+5. Caddy: в `/etc/caddy/Caddyfile` блок `<домен> { root * /var/www/html; file_server }`, A-запись домена —
+   на новый сервер, сертификат Caddy получит сам.
+6. Остановить таймер на старом сервере, ещё раз перенести `/var/lib/pinghome/` и логи,
+   включить на новом: `systemctl enable --now pinghome.timer`.
+
+Если старый сервер остаётся работать, выключить на нём уведомления и удалить в его `/var/lib/pinghome/`
+файлы `tplink-uuid` и `tplink-token`: с одной сессией TP-Link серверы выбивают друг друга.
 
 ## Способы проверки дома
 
@@ -26,7 +52,7 @@
 | `pinghome-tplink.py` | `/usr/local/bin/pinghome-tplink.py` |
 | `pinghome.service`, `pinghome.timer` | `/etc/systemd/system/` |
 | `pinghome.logrotate` | `/etc/logrotate.d/pinghome` |
-| `pinghome.env.example` | `/etc/pinghome.env` (права 600): общие настройки, Telegram, TP-Link |
+| `pinghome.env.example` | `/etc/pinghome.env` (права 600): общие настройки, Telegram, ВКонтакте, TP-Link |
 | `pinghome.d/example.env.example` | `/etc/pinghome.d/<id>.env`: по файлу на дом |
 | `pinghome.views.d/example.env.example` | `/etc/pinghome.views.d/<имя>.env`: по файлу на набор страниц |
 | `www/assets/` | `/var/www/html/assets/`: оформление и код страниц, общие для всех наборов |
@@ -36,9 +62,17 @@
 
 Для каждого набора pinghome раз в минуту пишет в `$STATUS_ROOT/<TOKEN>/`:
 
-- `index.html` — коротко: плитка на дом, обновляется без перезагрузки; можно добавить на главный экран телефона;
-- `history/index.html` — карточки домов и история по дням;
-- `status.json`, `manifest.json`.
+- `index.html`: краткая страница. Плитка на дом («ЕСТЬ»/«НЕТ», с какого времени и сколько длится),
+  обновляется без перезагрузки, можно добавить на главный экран телефона. Нажатие на плитку открывает
+  историю этого дома;
+- `history/index.html`: история. Все дома — события по порядку, сгруппированные по дням («нет» с
+  длительностью отключения, «есть»); нажатие на имя дома открывает его историю (`history/#<id>`):
+  дни всегда развёрнуты, у каждого полоска суток и список отключений;
+- `status.json` (данные для краткой страницы), `manifest.json` (иконка на главном экране).
+
+Наверху обеих страниц ссылка на другую и время обновления; устаревшие данные (старше 3 минут)
+подсвечиваются. История строится из `pinghome.log` и `pinghome.log.1`: в общем виде за 14 дней
+с отключениями, для одного дома за последние 500 событий.
 
 Набор с пустым `TOKEN` лежит в корне сайта и виден всем. Остальные доступны только по ссылке
 с токеном и не индексируются.
@@ -50,13 +84,13 @@ openssl rand -hex 16    # токен
 cp pinghome.views.d/example.env.example /etc/pinghome.views.d/<имя>.env   # заполнить TOKEN, HOUSES, TITLE
 ```
 
-Через минуту страницы появятся по адресу `https://<сайт>/<TOKEN>/`. Удалить набор: удалить его файл
+Через минуту страницы появятся по адресу `https://pinghome.good-dev.tech/<TOKEN>/`. Удалить набор: удалить его файл
 и каталог `$STATUS_ROOT/<TOKEN>`.
 
 ### Обновить оформление
 
 ```bash
-scp www/assets/* root@<vps>:/var/www/html/assets/
+scp www/assets/* root@185.244.43.162:/var/www/html/assets/
 ```
 
 Новые версии подхватятся всеми наборами в течение минуты.
