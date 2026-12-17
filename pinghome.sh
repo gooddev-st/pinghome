@@ -31,6 +31,15 @@ check_once() {
     fi
 }
 
+# Запасная проверка: адрес, у которого закрыт ICMP, но порт отвечает отказом (RST) — значит, дом жив.
+check_refused() {
+    [[ -n "$REFUSED_HOST" ]] || return 1
+    local out rc
+    out=$(timeout "$TIMEOUT" bash -c "exec 3<>/dev/tcp/$REFUSED_HOST/${REFUSED_PORT:-80}" 2>&1)
+    rc=$?
+    ((rc == 0)) || { ((rc != 124)) && [[ "$out" == *refused* ]]; }
+}
+
 # Статус роутера в облаке TP-Link (неофициальный API). Код 2 — облако недоступно, статус неизвестен.
 check_tplink() {
     CHECK_ERR=$(TPLINK_USER="$TPLINK_USER" TPLINK_PASSWORD="$TPLINK_PASSWORD" TPLINK_URL="$TPLINK_URL" STATE_DIR="$STATE_DIR" \
@@ -45,6 +54,7 @@ check() {
     local i
     for ((i = 1; i <= TRIES; i++)); do
         check_once && return 0
+        check_refused && return 0
         ((i < TRIES)) && sleep 1
     done
     return 1
@@ -67,6 +77,7 @@ trace_path() {
         [[ "$host" == *:* ]] && port=${host##*:} host=${host%:*}
         targets+=("$host $port")
     done
+    [[ -n "$REFUSED_HOST" ]] && targets+=("$REFUSED_HOST ${REFUSED_PORT:-80}")
     out="===== $(date '+%F %T') $NAME: неудачных проверок подряд $fails"$'\n'
     for u in "${targets[@]}"; do
         read -r host port <<<"$u"
@@ -99,7 +110,7 @@ notify() {
 # Проверяет один дом; вызывается в отдельном подпроцессе, чтобы настройки домов не смешивались.
 check_house() {
     local id="$1" env_file="$PINGHOME_DIR/$1.env"
-    HOST=""; PORT=""; URL=""; URL2=""; NAME=""
+    HOST=""; PORT=""; URL=""; URL2=""; NAME=""; REFUSED_HOST=""; REFUSED_PORT=""
     TPLINK_DEVICE_ID=""; TPLINK_USER=""; TPLINK_PASSWORD=""; TPLINK_URL=""
     TPLINK_HELPER="${TPLINK_HELPER:-/usr/local/bin/pinghome-tplink.py}"; CHECK_ERR=""
     TIMEOUT=3; TRIES=3; FAIL_THRESHOLD=2; TG_TOKEN=""; TG_CHAT_ID=""; VK_TOKEN=""; VK_PEER_ID=""
