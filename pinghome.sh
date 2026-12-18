@@ -26,8 +26,10 @@ check_once() {
         fi
     elif [[ -n "$PORT" ]]; then
         timeout "$TIMEOUT" bash -c "exec 3<>/dev/tcp/$HOST/$PORT" 2>/dev/null
-    else
+    elif [[ -n "$HOST" ]]; then
         ping -c 1 -W "$TIMEOUT" "$HOST" >/dev/null 2>&1
+    else
+        return 1
     fi
 }
 
@@ -126,8 +128,8 @@ check_house() {
     local invalid=""
     if [[ -n "$TPLINK_DEVICE_ID" ]]; then
         [[ -z "$TPLINK_USER" || -z "$TPLINK_PASSWORD" ]] && invalid="для TPLINK_DEVICE_ID нужны TPLINK_USER и TPLINK_PASSWORD"
-    elif [[ -z "$URL" && -z "$HOST" ]]; then
-        invalid="не задан ни URL, ни HOST, ни TPLINK_DEVICE_ID"
+    elif [[ -z "$URL" && -z "$HOST" && -z "$REFUSED_HOST" ]]; then
+        invalid="не задан ни URL, ни HOST, ни REFUSED_HOST, ни TPLINK_DEVICE_ID"
     fi
     if [[ -n "$invalid" ]]; then
         [[ "$status" != "INVALID" ]] && log "⚠️ $env_file: $invalid"
